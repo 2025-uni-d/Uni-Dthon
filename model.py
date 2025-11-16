@@ -86,14 +86,15 @@ class VisualElementDetector:
         visual_elements = []
 
         for box in boxes:
-            x1, y1, x2, y2 = map(int, box.xyxy[0].cpu().numpy())
+            # float로 유지 (정밀도 보존)
+            x1, y1, x2, y2 = map(float, box.xyxy[0].cpu().numpy())
             class_id = int(box.cls[0])
             confidence = float(box.conf[0])
 
             visual_elements.append(
                 {
-                    "bbox": [x1, y1, x2 - x1, y2 - y1],  # [x, y, w, h]
-                    "xyxy": [x1, y1, x2, y2],  # [x1, y1, x2, y2]
+                    "bbox": [x1, y1, x2 - x1, y2 - y1],  # [x, y, w, h] (float)
+                    "xyxy": [x1, y1, x2, y2],  # [x1, y1, x2, y2] (float)
                     "class_id": self.CLASS_MAPPING[class_id],
                     "confidence": confidence,
                 }
@@ -134,8 +135,8 @@ class VisualElementDetector:
         for elem in visual_elements:
             x1, y1, x2, y2 = elem["xyxy"]
 
-            # 이미지 crop
-            cropped_img = image[y1:y2, x1:x2]
+            # 이미지 crop (crop 시에만 int로 변환)
+            cropped_img = image[int(y1) : int(y2), int(x1) : int(x2)]
             cropped_rgb = cv2.cvtColor(cropped_img, cv2.COLOR_BGR2RGB)
             pil_img = Image.fromarray(cropped_rgb)
 
