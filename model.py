@@ -30,6 +30,20 @@ class VisualElementDetector:
         9: "V03",  # 다이어그램
     }
 
+    # 클래스별 최적 confidence threshold (검증 데이터 기반 조정)
+    CLASS_CONF_THRESHOLDS = {
+        "V01": 0.18,  # 표
+        "V02-1": 0.20,  # 세로막대
+        "V02-2": 0.20,  # 가로막대
+        "V02-3": 0.22,  # 원형
+        "V02-4": 0.18,  # 꺾은선
+        "V02-5": 0.20,  # 영역형
+        "V02-6": 0.22,  # 분산형
+        "V02-7": 0.25,  # 방사형 (소수 클래스, 더 높은 threshold)
+        "V02-8": 0.18,  # 혼합형
+        "V03": 0.20,  # 다이어그램
+    }
+
     def __init__(
         self,
         yolo_model_path: str,
@@ -59,24 +73,37 @@ class VisualElementDetector:
         self.clip_model = self.clip_model.to(self.device)
 
     def detect_visual_elements(
-        self, image_path: str, conf: float = 0.20, imgsz: int = 1280
+        self,
+        image_path: str,
+        conf: float = 0.20,
+        imgsz: int = 1280,
+        target_class: Optional[str] = None,
     ) -> List[Dict]:
         """
-        YOLO로 이미지에서 시각 요소 검출
+        YOLO로 이미지에서 시각 요소 검출 (클래스별 threshold 적용)
 
         Args:
             image_path: 이미지 파일 경로
-            conf: confidence threshold
+            conf: 기본 confidence threshold (YOLO 추론용, 낮게 설정)
             imgsz: 이미지 크기
+            target_class: 타겟 클래스 (있으면 해당 클래스에 더 집중)
 
         Returns:
             검출된 시각 요소 리스트 [{"bbox": [x,y,w,h], "class_id": str, "confidence": float}, ...]
         """
-        # YOLO 추론
+        # YOLO 추론: 낮은 threshold로 모든 후보 검출
+        # (클래스별 필터링은 검출 후 수행)
+        min_threshold = (
+            min(self.CLASS_CONF_THRESHOLDS.values())
+            if self.CLASS_CONF_THRESHOLDS
+            else conf
+        )
+        yolo_conf = min(conf, min_threshold * 0.9)  # 가장 낮은 클래스 threshold의 90%
+
         results = self.yolo_model.predict(
             image_path,
             imgsz=imgsz,
-            conf=conf,
+            conf=yolo_conf,
             iou=0.6,
             max_det=50,
             verbose=False,
@@ -90,12 +117,18 @@ class VisualElementDetector:
             x1, y1, x2, y2 = map(float, box.xyxy[0].cpu().numpy())
             class_id = int(box.cls[0])
             confidence = float(box.conf[0])
+            class_name = self.CLASS_MAPPING[class_id]
+
+            # 클래스별 threshold로 필터링
+            class_threshold = self.CLASS_CONF_THRESHOLDS.get(class_name, conf)
+            if confidence < class_threshold:
+                continue
 
             visual_elements.append(
                 {
                     "bbox": [x1, y1, x2 - x1, y2 - y1],  # [x, y, w, h] (float)
                     "xyxy": [x1, y1, x2, y2],  # [x1, y1, x2, y2] (float)
-                    "class_id": self.CLASS_MAPPING[class_id],
+                    "class_id": class_name,
                     "confidence": confidence,
                 }
             )
@@ -183,8 +216,10 @@ class VisualElementDetector:
             검출 실패 시 bbox=[0,0,0,0]
         """
         try:
-            # 1. YOLO로 시각 요소 검출
-            visual_elements = self.detect_visual_elements(image_path, conf, imgsz)
+            # 1. YOLO로 시각 요소 검출 (클래스별 threshold 적용)
+            visual_elements = self.detect_visual_elements(
+                image_path, conf, imgsz, target_class=gt_class
+            )
 
             if len(visual_elements) == 0:
                 return {
